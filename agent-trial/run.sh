@@ -10,7 +10,7 @@ python3 agent-trial/relay.py & relay=$!
 sleep 1
 start=$(date +%s)
 cd artemis
-TRIAL_TOKEN= ANTHROPIC_API_KEY=unused ANTHROPIC_BASE_URL=http://127.0.0.1:8787 ARTEMIS_STANDALONE=1 ARTEMIS_TRACES_DIR="$GITHUB_WORKSPACE/out/traces" \
+TRIAL_TOKEN= ANTHROPIC_API_KEY=unused ANTHROPIC_BASE_URL=http://127.0.0.1:8787 GOOGLE_API_KEY=unused GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8787 ARTEMIS_STANDALONE=1 ARTEMIS_TRACES_DIR="$GITHUB_WORKSPACE/out/traces" \
   timeout 2400 .venv/bin/artemis run "$(cat ../agent-trial/goal.txt)" --profile "$PROFILE" --locked-app "$PKG" --standalone > ../out/artemis.log 2>&1
 code=$?
 cd ..

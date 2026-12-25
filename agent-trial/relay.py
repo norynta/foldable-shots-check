@@ -3,7 +3,7 @@
 Usage: TRIAL_TOKEN=... python relay.py            serve on 127.0.0.1:8787
        TRIAL_TOKEN=... python relay.py check      one tiny real call, to prove the path works
 """
-import json, os, sys, time, urllib.request
+import json, os, re, sys, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RPC = 'https://fn.norynta.com/rest/v1/rpc/'
@@ -56,29 +56,66 @@ def call(body):
     return error(504, 'api_error', 'timed out')
 
 
+LITE = ('gemini-3.5-flash-lite', 'gemini-3.1-flash-lite')
+spent = set()  # models whose free daily quota ran out
+
+
+def gemini(model, body):
+    """Free Gemini Flash-Lite. Any other model name ARTEMIS asks for is answered by the first Lite model with quota left."""
+    end = time.time() + 170
+    code, out = 429, {'error': {'code': 429, 'message': 'no free quota left', 'status': 'RESOURCE_EXHAUSTED'}}
+    while time.time() < end:
+        left = [m for m in ((model,) if model in LITE else ()) + LITE if m not in spent]
+        if not left:
+            break
+        sent = rpc('artemis_trial_gemini_send', p_model=left[0], p_body=body)
+        if 'id' not in sent:
+            return 403, {'error': {'code': 403, 'message': 'relay: ' + str(sent.get('error')), 'status': 'PERMISSION_DENIED'}}
+        stop = time.time() + 75
+        got = {'pending': True}
+        while got.get('pending') and time.time() < stop:
+            time.sleep(0.7)
+            got = rpc('artemis_trial_get', p_id=sent['id'])
+        code, out = got.get('status') or 504, got.get('body') or {'error': {'code': 504, 'message': got.get('err') or 'no answer', 'status': 'UNAVAILABLE'}}
+        if code == 429 and re.search('per day', json.dumps(out)):
+            spent.add(left[0])
+        elif code == 429:
+            time.sleep(20)
+        elif code in (500, 503):
+            time.sleep(5)
+        else:
+            break
+    return code, out
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def do_POST(self):
         t = time.time()
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
+        g = re.search(r'/models/([^/:]+):(generateContent|streamGenerateContent)', self.path)
         try:
-            code, out = call(body)
+            code, out = gemini(g[1], body) if g else call(body)
         except Exception as e:  # the token is never in these messages
             code, out = error(502, 'api_error', type(e).__name__)
         with open(LOG, 'a') as f:
-            f.write(json.dumps({'s': round(time.time() - t, 1), 'code': code, 'usage': out.get('usage'), 'stop': out.get('stop_reason'), 'error': (out.get('error') or {}).get('message')}) + '\n')
-        data = json.dumps(out).encode()
+            f.write(json.dumps({'s': round(time.time() - t, 1), 'code': code, 'model': g and g[1], 'usage': out.get('usage') or out.get('usageMetadata'), 'stop': out.get('stop_reason'), 'error': (out.get('error') or {}).get('message')}) + '\n')
+        sse = bool(g) and g[2] == 'streamGenerateContent' and code == 200
+        data = (b'data: ' if sse else b'') + json.dumps(out).encode() + (b'\r\n\r\n' if sse else b'')
         self.send_response(code)
-        self.send_header('content-type', 'application/json')
+        self.send_header('content-type', 'text/event-stream' if sse else 'application/json')
         self.send_header('content-length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['check']:
-        code, out = call({'max_tokens': 50, 'temperature': 0, 'messages': [{'role': 'user', 'content': 'Reply with OK.'}]})
+    if sys.argv[1:2] == ['check']:
+        if sys.argv[2:] == ['gemini']:
+            code, out = gemini(LITE[0], {'contents': [{'role': 'user', 'parts': [{'text': 'Reply with OK.'}]}]})
+        else:
+            code, out = call({'max_tokens': 50, 'temperature': 0, 'messages': [{'role': 'user', 'content': 'Reply with OK.'}]})
         print(code, json.dumps(out)[:600])
         sys.exit(code != 200)
     ThreadingHTTPServer(('127.0.0.1', 8787), Handler).serve_forever()

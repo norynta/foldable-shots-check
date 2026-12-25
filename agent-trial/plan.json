@@ -1,6 +1,6 @@
 {
-  "fake": 1,
-  "run": 4,
+  "fake": 0,
+  "run": 5,
   "apps": [
     {
       "name": "app-d",
