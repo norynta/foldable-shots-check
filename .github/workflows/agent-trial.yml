@@ -41,7 +41,7 @@ jobs:
         run: |
           git init -q artemis && cd artemis && git fetch -q --depth 1 https://github.com/google/artemis 351ca8422f7b5b54e80a9c1ce03a222e02415b6b && git checkout -q FETCH_HEAD
           uv sync -q --frozen --no-dev --python 3.12
-          rm config/artemis.jsonc && cp ../agent-trial/config.json config/artemis.json && ls .venv/bin/artemis
+          cp ../agent-trial/config.json config/artemis.jsonc && ls .venv/bin/artemis
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         env: { TRIAL_TOKEN: '${{ secrets.TRIAL_TOKEN }}', PKG: '${{ matrix.app.pkg }}', PROFILE: flash, ARTEMIS_FAKE_LLM: '${{ needs.plan.outputs.fake }}' }

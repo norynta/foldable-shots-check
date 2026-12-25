@@ -1,5 +1,5 @@
 {
-  "fake": 1,
+  "fake": 1, "run": 2,
   "apps": [
     { "name": "app-a", "pkg": "com.norynta.streakwren" },
     { "name": "app-b", "pkg": "com.norynta.clipwren" },
