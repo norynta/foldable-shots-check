@@ -19,5 +19,5 @@ kill $relay
 adb exec-out screencap -p > out/last.png
 adb logcat -d -b crash > out/crash.txt
 adb logcat -d | grep -E "FATAL EXCEPTION|ANR in|ReactNativeJS.*Error" | head -50 > out/errors.txt
-echo "calls: $(wc -l < relay.jsonl 2>/dev/null || echo 0)"; cp relay.jsonl out/ 2>/dev/null
+echo "calls: $(wc -l < relay.jsonl 2>/dev/null || echo 0)"; cp relay.jsonl failed-*.json out/ 2>/dev/null
 exit 0

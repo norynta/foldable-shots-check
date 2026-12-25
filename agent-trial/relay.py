@@ -63,6 +63,9 @@ spent = set()  # models whose free daily quota ran out
 def gemini(model, body):
     """Free Gemini Flash-Lite. Any other model name ARTEMIS asks for is answered by the first Lite model with quota left."""
     end = time.time() + 170
+    conf = body.setdefault('generationConfig', {})
+    conf['maxOutputTokens'] = min(conf.get('maxOutputTokens') or 4096, 4096)  # without a limit the model can ramble until it times out
+    conf['thinkingConfig'] = {'thinkingLevel': 'low'}
     code, out = 429, {'error': {'code': 429, 'message': 'no free quota left', 'status': 'RESOURCE_EXHAUSTED'}}
     while time.time() < end:
         left = [m for m in ((model,) if model in LITE else ()) + LITE if m not in spent]
@@ -74,6 +77,8 @@ def gemini(model, body):
             continue
         if 'status' not in got:
             return 403, {'error': {'code': 403, 'message': 'relay: ' + str(got.get('error')), 'status': 'PERMISSION_DENIED'}}
+        if got['status'] != 200:
+            open('failed-%d.json' % time.time(), 'w').write(json.dumps(body))
         code, out = got['status'], got.get('body') or {'error': {'code': 504, 'message': got.get('err') or 'no answer', 'status': 'UNAVAILABLE'}}
         if code == 429 and re.search('per day', json.dumps(out)):
             spent.add(left[0])
