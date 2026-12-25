@@ -1,0 +1,360 @@
+# Foldable screenshots for Google Play. Made with norynta.com/foldable-screenshots/
+# Put this file at .github/workflows/foldable.yml, then open Actions, Foldable screenshots, Run workflow.
+name: Foldable screenshots
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the app
+        env:
+          APP_LINK: ${{ secrets.APP_LINK }}
+        run: |
+          mkdir -p app-in && curl -fsSL --retry 3 -o app-in/app "$APP_LINK"
+          APP=app-in/app
+          [ -n "$APP" ] && [ -s "$APP" ] || { echo "::error::No .apk or .aab file was found."; exit 1; }
+          if unzip -l "$APP" | grep -q "BundleConfig.pb"; then
+            curl -fsSL --retry 3 -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+            java -jar bundletool.jar build-apks --mode=universal --bundle="$APP" --output=all.apks
+            unzip -p all.apks universal.apk > the-app.apk
+          else
+            cp "$APP" the-app.apk
+          fi
+      - name: Write the script
+        run: |
+          cat > foldable.py <<'END_OF_SCRIPT'
+          # Foldable screenshots by Norynta. Runs inside your own GitHub account. Sends nothing to us.
+          import glob, json, os, re, struct, subprocess, sys, time, zlib
+          import xml.etree.ElementTree as ET
+
+          CFG = json.loads(os.environ["FOLDABLE_CONFIG"])
+          OUT = "foldable-result"
+          # name: width, height, density, large inner screen
+          SHAPES = {
+              "1x1": (2160, 2160, 420, True), "4x3": (2208, 1656, 420, True), "3x4": (1656, 2208, 420, True),
+              "10x16": (1080, 1728, 420, False), "16x10": (1728, 1080, 420, False),
+          }
+          SLOTS = {"app": ["1x1", "4x3", "10x16"], "game-portrait": ["1x1", "3x4", "10x16"], "game-landscape": ["1x1", "4x3", "16x10"]}
+          NAMES = {"1x1": "unfolded, square", "4x3": "unfolded, wide", "3x4": "unfolded, tall", "10x16": "folded, outer screen", "16x10": "folded, outer screen sideways"}
+
+
+          def adb(*a, raw=False, check=False, timeout=120):
+              try:
+                  p = subprocess.run(["adb", *a], capture_output=True, timeout=timeout)
+              except subprocess.TimeoutExpired:
+                  if check:
+                      sys.exit("The emulator did not answer: adb " + a[0])
+                  return b"" if raw else ""
+              if check and p.returncode:
+                  sys.exit("adb " + " ".join(a[:2]) + " failed: " + (p.stderr or p.stdout).decode(errors="replace")[-600:])
+              return p.stdout if raw else p.stdout.decode(errors="replace")
+
+
+          def sh(cmd, **k):
+              return adb("shell", cmd, **k)
+
+
+          def quote(s):
+              return "'" + s.replace("'", "'\\''") + "'"
+
+
+          def nodes():
+              for _ in range(4):
+                  sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", timeout=40)
+                  text = adb("exec-out", "cat", "/sdcard/ui.xml")
+                  try:
+                      return [n.attrib for n in ET.fromstring(text[text.index("<?xml"):]).iter("node")]
+                  except (ValueError, ET.ParseError):
+                      time.sleep(2)
+              return []
+
+
+          def label(n):
+              return (n.get("text") or n.get("content-desc") or n.get("hint") or "").strip()
+
+
+          def words(ns, pkg):
+              return {label(n) for n in ns if n.get("package") == pkg and label(n)}
+
+
+          def size():
+              m = re.findall(r"(\d+)x(\d+)", sh("wm size"))
+              return tuple(map(int, m[-1]))
+
+
+          def step(line, pkg):
+              """One line of the plan. Returns a problem in words, or None."""
+              verb, _, rest = line.strip().partition(" ")
+              verb, rest = verb.lower(), rest.strip()
+              if verb == "wait":
+                  time.sleep(min(float(rest or 3), 60))
+              elif verb == "back":
+                  sh("input keyevent 4")
+              elif verb == "link":
+                  sh("am start -W -a android.intent.action.VIEW -d " + quote(rest) + " " + quote(pkg))
+              elif verb == "swipe":
+                  w, h = size()
+                  a, b = {"up": ((.5, .75), (.5, .25)), "down": ((.5, .3), (.5, .8)), "left": ((.85, .5), (.15, .5)), "right": ((.15, .5), (.85, .5))}.get(rest.lower(), ((.5, .75), (.5, .25)))
+                  sh("input swipe %d %d %d %d 400" % (a[0] * w, a[1] * h, b[0] * w, b[1] * h))
+              elif verb == "type":
+                  if re.fullmatch(r"\$TEST_[A-Z]+", rest):
+                      rest = os.environ.get(rest[1:], "")
+                      if not rest:
+                          return "the GitHub secret for " + line.split("$")[1] + " is empty"
+                  if not rest.isascii():
+                      return "only plain English letters, numbers and signs can be typed"
+                  sh("input text " + quote(rest.replace("%", "\\%").replace(" ", "%s")))
+                  sh("input keyevent 111")  # closes the keyboard
+              elif verb == "tap":
+                  m = re.fullmatch(r"(\d+)%\s+(\d+)%", rest)
+                  if m:
+                      w, h = size()
+                      sh("input tap %d %d" % (int(m[1]) * w / 100, int(m[2]) * h / 100))
+                  else:
+                      for _ in range(4):
+                          ns = [n for n in nodes() if label(n)]
+                          hit = [n for n in ns if label(n).lower() == rest.lower()] or [n for n in ns if rest.lower() in label(n).lower()]
+                          if hit:
+                              x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", hit[0]["bounds"]))
+                              sh("input tap %d %d" % ((x1 + x2) // 2, (y1 + y2) // 2))
+                              break
+                          time.sleep(2)
+                      else:
+                          return 'no "' + rest + '" on the screen'
+              else:
+                  return 'unknown step "' + verb + '"'
+              time.sleep(2)
+
+
+          def shot():
+              """Raw screen to 24-bit rows without alpha."""
+              for _ in range(3):
+                  b = adb("exec-out", "screencap", raw=True)
+                  if len(b) > 16:
+                      w, h = struct.unpack("<II", b[:8])
+                      px = b[len(b) - w * h * 4:]
+                      if len(px) == w * h * 4:
+                          out = bytearray(w * h * 3)
+                          for c in range(3):
+                              out[c::3] = px[c::4]
+                          return w, h, bytes(out)
+                  time.sleep(2)
+              sys.exit("The emulator gave no picture.")
+
+
+          def png(path, w, h, rgb):
+              def part(kind, data):
+                  return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+              rows = b"".join(b"\0" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+              with open(path, "wb") as f:
+                  f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 6)) + part(b"IEND", b""))
+
+
+          def shape(name):
+              w, h, d, big = SHAPES[name]
+              sh("wm set-ignore-orientation-request " + ("true" if big else "false"))
+              sh("wm size %dx%d; wm density %d" % (w, h, d))
+              time.sleep(4)
+
+
+          def top(pkg):
+              """The app's visible activity and whether Android puts bars around it."""
+              text = sh("dumpsys activity activities")
+              m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*ActivityRecord\{\S+ \S+ ([^\s}]+)", text)
+              name = m[1] if m else ""
+              bars = why = ""
+              if name.startswith(pkg + "/"):
+                  at = text.find("* Hist", max(0, text.find(name) - 400))
+                  for block in text[at:].split("* Hist"):
+                      if name in block[:300]:
+                          b = re.search(r"areBoundsLetterboxed=(\w+)", block)
+                          r = re.search(r"letterboxReason=(\w+)", block)
+                          bars, why = b[1] if b else "", r[1] if r else ""
+                          break
+              return name, bars == "true", why
+
+
+          def pid(pkg):
+              return sh("pidof " + pkg).strip()
+
+
+          def limits(apk):
+              """What the manifest itself forbids."""
+              tools = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt2"))
+              text = subprocess.run([tools[-1], "dump", "xmltree", "--file", "AndroidManifest.xml", apk], capture_output=True).stdout.decode(errors="replace")
+              found, cur = [], "the app"
+              for line in text.splitlines():
+                  m = re.search(r"E: ([\w-]+)", line)
+                  if m:
+                      tag, cur = m[1], "the app"
+                      if tag not in ("activity", "application"):
+                          tag = ""
+                      continue
+                  m = re.search(r"A: (?:\S+:)?(\w+)(?:\(0x\w+\))?=(.*)", line)
+                  if not m or not tag:
+                      continue
+                  key, val = m[1], m[2].strip()
+                  if key == "name" and tag == "activity":
+                      cur = val.split('"')[1] if '"' in val else val
+                  fixed = {"0": "landscape", "1": "portrait", "6": "landscape", "7": "portrait", "8": "landscape", "9": "portrait", "11": "landscape", "12": "portrait", "14": "one direction"}
+                  if key == "screenOrientation" and val in fixed:
+                      found.append((cur, "is locked to " + fixed[val], 'remove android:screenOrientation="..." from this activity'))
+                  if key == "resizeableActivity" and val in ("false", "0", "0x0"):
+                      found.append((cur, "says it cannot be resized", 'remove android:resizeableActivity="false"'))
+                  if key == "maxAspectRatio":
+                      found.append((cur, "has a largest allowed shape", "remove android:maxAspectRatio"))
+              return found
+
+
+          def start(pkg):
+              sh("am force-stop " + pkg)
+              if CFG.get("fresh"):
+                  sh("pm clear " + pkg)
+                  for p in GRANTS:
+                      sh("pm grant %s %s" % (pkg, p))
+              who = [l for l in sh("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + pkg).split() if l.startswith(pkg + "/")]
+              if not who:
+                  sys.exit("The app has no start screen that a phone could open.")
+              sh("am start -W -n " + quote(who[-1]))
+              time.sleep(CFG.get("wait", 8))
+
+
+          def clean_bar():
+              sh("settings put global sysui_demo_allowed 1")
+              base = "am broadcast -a com.android.systemui.demo -e command "
+              for c in ("enter", "clock -e hhmm 1000", "battery -e level 100 -e plugged false", "network -e wifi show -e level 4 -e fully true", "network -e mobile show -e level 4 -e datatype none", "notifications -e visible false"):
+                  sh(base + c)
+
+
+          def fold_test(pkg, back_to):
+              """Fold, unfold, and look whether the app is still where it was."""
+              other = "10x16" if SHAPES[back_to][3] else "1x1"
+              ns, was, proc = nodes(), top(pkg)[0], pid(pkg)
+              old, typed = words(ns, pkg), {n["text"] for n in ns if n.get("package") == pkg and "EditText" in n.get("class", "") and n.get("text") and n.get("text") != n.get("hint")}
+              shape(other)
+              shape(back_to)
+              ns2, now, proc2 = nodes(), top(pkg)[0], pid(pkg)
+              new = words(ns2, pkg)
+              if not proc2 or proc != proc2:
+                  return "bad", "The app stopped or crashed when the phone was folded and opened again.", "Look at crash.txt in the result. Often a screen is built again without its data."
+              if was != now:
+                  return "bad", "After folding and unfolding a different screen was open.", "Keep the current screen in saved state (navigation state, ViewModel, rememberSaveable)."
+              if typed and not typed <= {n.get("text") for n in ns2}:
+                  return "bad", "Text typed into a field was gone after folding and unfolding.", "Save field values: rememberSaveable in Compose, an id on the view in XML layouts, state kept above the screen in React Native and Flutter."
+              if not old:
+                  return "unsure", "The app does not show its text to Android, so the place could not be compared. It did not crash.", "Fold and unfold it by hand once in the emulator."
+              if len(old & new) < len(old) / 2:
+                  return "bad", "Most of the text on the screen was different after folding and unfolding.", "Check whether the app went back to its first tab or scrolled to the top."
+              return "ok", "The same screen was still open after folding and unfolding.", ""
+
+
+          def run(apk):
+              os.makedirs(OUT, exist_ok=True)
+              before = set(sh("pm list packages -3").split())
+              print("Installing the app", flush=True)
+              adb("install", "-r", "-g", "-t", apk, check=True, timeout=400)
+              new = sorted(set(sh("pm list packages -3").split()) - before)
+              if len(new) != 1:
+                  sys.exit("The app was not installed.")
+              pkg = new[0].split(":", 1)[1]
+              info = sh("dumpsys package " + pkg)
+              GRANTS.extend(sorted(set(re.findall(r"(android\.permission\.\w+): granted=true", info.split("runtime permissions:")[-1]))) if "runtime permissions:" in info else [])
+              sh("settings put global hide_error_dialogs 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put system screen_off_timeout 1800000; settings put secure immersive_mode_confirmations confirmed; svc power stayon true")
+              sh("logcat -b crash -c")
+              rows, notes, broken = [], [], False
+              for i, s in enumerate(CFG["shots"], 1):
+                  name = s["shape"]
+                  w, h, _, big = SHAPES[name]
+                  print("Picture %d: %s" % (i, NAMES[name]), flush=True)
+                  shape(name)
+                  start(pkg)
+                  problem = None
+                  for line in s["steps"]:
+                      problem = step(line, pkg)
+                      if problem:
+                          notes.append("Picture %d stopped at the step \"%s\": %s. The picture shows the screen where it stopped." % (i, line, problem))
+                          break
+                  clean_bar()
+                  time.sleep(2)
+                  act, bars, why = top(pkg)
+                  file = "foldable-%d-%s.png" % (i, name)
+                  gw, gh, rgb = shot()
+                  png(OUT + "/" + file, gw, gh, rgb)
+                  mb = os.path.getsize(OUT + "/" + file) / 1e6
+                  good = (gw, gh) == (w, h) and mb <= 8
+                  if not good:
+                      notes.append("Picture %d is %d x %d and %.1f MB, which is not what Google asks for." % (i, gw, gh, mb))
+                  if not act.startswith(pkg + "/"):
+                      notes.append("Picture %d does not show your app. Another app or a system window was in front." % i)
+                  flat = len(set(rgb[j:j + 3] for j in range(0, len(rgb), 3 * 997))) < 3
+                  if flat:
+                      notes.append("Picture %d is one plain colour. Raise the waiting time." % i)
+                  fold = ("unsure", "Not tested because the app was not in front.", "") if not act.startswith(pkg + "/") else fold_test(pkg, name)
+                  broken |= bool(problem) or not good or flat or not act.startswith(pkg + "/")
+                  rows.append((i, name, file, gw, gh, bars, why, fold))
+              crash = sh("logcat -b crash -d")
+              if pkg in crash:
+                  with open(OUT + "/crash.txt", "w") as f:
+                      f.write(crash[-60000:])
+              lim = limits(apk)
+              r = ["# Foldable screenshots", "", "| Picture | Shape | Size | Fills the screen | After folding |", "|---|---|---|---|---|"]
+              word = {"ok": "Keeps its place", "bad": "**Problem**", "unsure": "Not sure"}
+              for i, name, file, gw, gh, bars, why, fold in rows:
+                  r.append("| %s | %s | %d x %d | %s | %s |" % (file, NAMES[name], gw, gh, "**No, black bars**" if bars else "Yes", word[fold[0]]))
+              todo = ["Picture %d: Android puts bars around the app%s. Fix: let the app fill any shape. Google does not accept pictures with black bars." % (r_[0], " (" + why.lower().replace("_", " ") + ")" if why else "") for r_ in rows if r_[5]]
+              todo += ["Picture %d: %s Fix: %s" % (r_[0], r_[7][1], r_[7][2]) for r_ in rows if r_[7][0] != "ok" and r_[7][2]]
+              todo += ["In AndroidManifest.xml, %s %s. Fix: %s." % (a, b, c) for a, b, c in lim]
+              if notes:
+                  r += ["", "## About the pictures", ""] + ["- " + n for n in notes]
+              r += ["", "## What to fix", ""] + (["- " + t for t in todo] or ["Nothing found on the screens you chose."])
+              r += ["", "Tested on an Android 16 emulator set to these screen shapes. Only the screens in your plan were opened. Google Play decides in the end."]
+              text = "\n".join(r) + "\n"
+              with open(OUT + "/report.md", "w") as f:
+                  f.write(text)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                      f.write(text)
+              print(text)
+              if broken:
+                  sys.exit("At least one picture is not ready. See the report.")
+
+
+          GRANTS = []
+          if __name__ == "__main__":
+              run(sys.argv[1])
+          END_OF_SCRIPT
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          T="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$T/sdkmanager" --licenses > /dev/null || true
+          "$T/sdkmanager" --install emulator platform-tools "system-images;android-36;google_apis;x86_64" > /dev/null
+          echo no | "$T/avdmanager" create avd --force -n foldable -k "system-images;android-36;google_apis;x86_64" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd foldable -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for i in $(seq 1 90); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && exit 0
+            sleep 4
+          done
+          tail -20 emulator.log
+          exit 1
+      - name: Take the pictures
+        env:
+          FOLDABLE_CONFIG: '{"shots":[{"shape":"1x1","steps":[]},{"shape":"4x3","steps":["tap Categories"]},{"shape":"10x16","steps":["wait 1","swipe up"]}],"wait":10,"fresh":true}'
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+        run: python3 foldable.py the-app.apk
+      - name: Save the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: foldable-screenshots
+          path: foldable-result
+          retention-days: 7
