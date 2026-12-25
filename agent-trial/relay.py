@@ -15,7 +15,7 @@ KEEP = ('messages', 'system', 'max_tokens', 'tools', 'tool_choice', 'stop_sequen
 def rpc(name, **args):
     req = urllib.request.Request(RPC + name, json.dumps({'p_token': TOKEN, **args}).encode(),
                                  {'content-type': 'application/json', 'user-agent': 'app-check/1'})
-    with urllib.request.urlopen(req, timeout=40) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 
 
@@ -68,20 +68,18 @@ def gemini(model, body):
         left = [m for m in ((model,) if model in LITE else ()) + LITE if m not in spent]
         if not left:
             break
-        sent = rpc('artemis_trial_gemini_send', p_model=left[0], p_body=body)
-        if 'id' not in sent:
-            return 403, {'error': {'code': 403, 'message': 'relay: ' + str(sent.get('error')), 'status': 'PERMISSION_DENIED'}}
-        stop = time.time() + 75
-        got = {'pending': True}
-        while got.get('pending') and time.time() < stop:
-            time.sleep(0.7)
-            got = rpc('artemis_trial_get', p_id=sent['id'])
-        code, out = got.get('status') or 504, got.get('body') or {'error': {'code': 504, 'message': got.get('err') or 'no answer', 'status': 'UNAVAILABLE'}}
+        got = rpc('artemis_trial_gemini', p_model=left[0], p_body=body)
+        if got.get('busy'):  # another app's call is running
+            time.sleep(1.5)
+            continue
+        if 'status' not in got:
+            return 403, {'error': {'code': 403, 'message': 'relay: ' + str(got.get('error')), 'status': 'PERMISSION_DENIED'}}
+        code, out = got['status'], got.get('body') or {'error': {'code': 504, 'message': got.get('err') or 'no answer', 'status': 'UNAVAILABLE'}}
         if code == 429 and re.search('per day', json.dumps(out)):
             spent.add(left[0])
         elif code == 429:
             time.sleep(20)
-        elif code in (500, 503):
+        elif code in (500, 503, 504):
             time.sleep(5)
         else:
             break
