@@ -88,6 +88,12 @@ jobs:
               return tuple(map(int, m[-1]))
 
 
+          def close_keyboard():
+              time.sleep(1)
+              if "mInputShown=true" in sh("dumpsys input_method"):
+                  sh("input keyevent 4")  # with the keyboard open, back only closes the keyboard
+
+
           def step(line, pkg):
               """One line of the plan. Returns a problem in words, or None."""
               verb, _, rest = line.strip().partition(" ")
@@ -109,10 +115,9 @@ jobs:
                           return "the GitHub secret for " + line.split("$")[1] + " is empty"
                   if not rest.isascii():
                       return "only plain English letters, numbers and signs can be typed"
-                  sh("input text " + quote(rest.replace("%", "\\%").replace(" ", "%s")))
-                  time.sleep(1)
-                  if "mInputShown=true" in sh("dumpsys input_method"):
-                      sh("input keyevent 4")  # closes the keyboard, the screen stays
+                  for part in re.findall(r"[^%]*%|[^%]+", rest):  # Android reads %s as a space, so a typed % goes alone
+                      sh("input text " + quote(part.replace(" ", "%s")))
+                  close_keyboard()
               elif verb == "tap":
                   m = re.fullmatch(r"(\d+)%\s+(\d+)%", rest)
                   if m:
@@ -282,6 +287,7 @@ jobs:
                       if problem:
                           notes.append("Picture %d stopped at the step \"%s\": %s. The picture shows the screen where it stopped." % (i, line, problem))
                           break
+                  close_keyboard()
                   clean_bar()
                   time.sleep(2)
                   act, bars, why = top(pkg)
@@ -354,7 +360,7 @@ jobs:
           exit 1
       - name: Take the pictures
         env:
-          FOLDABLE_CONFIG: '{"shots":[{"shape":"1x1","steps":["tap Type here","type hello world"]},{"shape":"4x3","steps":[]},{"shape":"10x16","steps":["tap Type here","type it''s 100% ok"]}],"wait":5,"fresh":true}'
+          FOLDABLE_CONFIG: '{"shots":[{"shape":"1x1","steps":["tap Type here","type hello world"]},{"shape":"4x3","steps":[]},{"shape":"10x16","steps":["tap Type here","type it''s 100%s 5% ok"]}],"wait":5,"fresh":true}'
           TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
         run: python3 foldable.py the-app.apk
