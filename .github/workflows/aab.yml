@@ -17,12 +17,16 @@ jobs:
           mkdir -p app-in && curl -fsSL --retry 3 -o app-in/app "$APP_LINK"
           APP=app-in/app
           [ -n "$APP" ] && [ -s "$APP" ] || { echo "::error::No .apk or .aab file was found."; exit 1; }
-          if unzip -l "$APP" | grep -q "BundleConfig.pb"; then
+          # A throwaway key, only so that the emulator accepts an unsigned file.
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias t -dname CN=test -keyalg RSA -validity 30 2> /dev/null
+          SIGN=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          if unzip -l "$APP" > list.txt && grep -q "BundleConfig.pb" list.txt; then
             curl -fsSL --retry 3 -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
-            java -jar bundletool.jar build-apks --mode=universal --bundle="$APP" --output=all.apks
+            java -jar bundletool.jar build-apks --mode=universal --bundle="$APP" --output=all.apks --ks=test.jks --ks-pass=pass:android --ks-key-alias=t --key-pass=pass:android
             unzip -p all.apks universal.apk > the-app.apk
           else
             cp "$APP" the-app.apk
+            "$SIGN" verify the-app.apk > /dev/null 2>&1 || "$SIGN" sign --ks test.jks --ks-pass pass:android the-app.apk
           fi
       - name: Write the script
         run: |
