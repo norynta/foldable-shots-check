@@ -39,21 +39,24 @@ def error(code, kind, text):
 def call(body):
     if body.get('stream'):
         return error(400, 'invalid_request_error', 'stream is not supported')  # ARTEMIS then uses plain calls
-    sent = rpc('artemis_trial_send', p_body=clean(body))
-    if 'id' not in sent:
-        return error(403, 'permission_error', 'relay: ' + str(sent.get('error')))
-    end = time.time() + 95
+    end = time.time() + 170
+    sent, code, out = clean(body), *error(504, 'api_error', 'timed out')
     while time.time() < end:
-        time.sleep(0.7)
-        got = rpc('artemis_trial_get', p_id=sent['id'])
-        if got.get('pending'):
+        got = rpc('artemis_trial_claude', p_body=sent)
+        if got.get('busy'):  # another app's call is running
+            time.sleep(1.5)
             continue
-        if not got.get('status') or not got.get('body'):
-            return error(502, 'api_error', got.get('err') or 'no answer')
-        if got['status'] == 200:
-            got['body']['content'] = [b for b in got['body']['content'] if b.get('type') not in ('thinking', 'redacted_thinking')]
-        return got['status'], got['body']
-    return error(504, 'api_error', 'timed out')
+        if 'status' not in got:
+            return error(403, 'permission_error', 'relay: ' + str(got.get('error')))
+        code, out = got['status'], got.get('body') or error(504, 'api_error', got.get('err') or 'no answer')[1]
+        if code != 200:
+            open('failed-%d.json' % time.time(), 'w').write(json.dumps(body))
+        if code not in (429, 500, 503, 504, 529):
+            break
+        time.sleep(10)
+    if code == 200:
+        out['content'] = [b for b in out['content'] if b.get('type') not in ('thinking', 'redacted_thinking')]
+    return code, out
 
 
 LITE = ('gemini-3.5-flash-lite', 'gemini-3.1-flash-lite')

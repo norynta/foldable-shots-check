@@ -1,18 +1,16 @@
 {
   "default": {
-    "provider": "google",
-    "model": "gemini-3.5-flash-lite",
-    "thinking_level": "medium",
+    "provider": "anthropic",
+    "model": "claude-haiku-5-5",
     "fallback": {
-      "provider": "google",
-      "model": "gemini-3.1-flash-lite",
-      "thinking_level": "medium"
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5"
     }
   },
   "nodes": {},
   "agent": {
     "flash": {
-      "max_turns": 35,
+      "max_turns": 60,
       "explorer_mode": "flash",
       "step_summarizer": {
         "enabled": false
