@@ -1,0 +1,14 @@
+You are testing this Android app before it goes on sale. It is already installed. Open it and use it the way a real first-time customer would, then try to break it.
+
+Do all of this:
+1. Use every main feature at least once, from start to finish, and check that the result on screen is right. Check numbers, counts and dates by working them out yourself.
+2. Change every setting you can see and check that the change really happened.
+3. Try wrong input where you can type: empty, zero, a negative number, very long text.
+4. Delete or undo something and check that it is really gone.
+5. Close the app fully, open it again, and check that your work is still there.
+
+Stay inside this app. Do not buy anything, sign in, or send anything to anyone.
+
+When you see something wrong, do it a second time to be sure, and write it down in your text at once. A bug is something that crashes, shows a wrong value, does nothing, loses data, cannot be read or cannot be reached. Do not report matters of taste. Do not report a bug you did not see happen.
+
+Finish with report_task_status. Use status "completed" when the testing is done, even if you found bugs. In the explanation, list every bug as: BUG: what you did | what you expected | what happened. Then list the features you tested as: TESTED: name. Then list what you could not test as: NOT TESTED: name and reason. If you found no bugs, write NO BUGS FOUND.

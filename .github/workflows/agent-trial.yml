@@ -1,0 +1,54 @@
+# Trial: how many real bugs does an open source AI phone agent (github.com/google/artemis) find in our own test apps?
+# App files and results are encrypted, because this repository is public.
+name: agent trial
+on:
+  push: { branches: [claude/artemis-trial], paths: ['agent-trial/plan.json'] }
+permissions: { contents: read }
+concurrency: { group: agent-trial }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { apps: '${{ steps.p.outputs.apps }}', fake: '${{ steps.p.outputs.fake }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: python3 -c "import json;p=json.load(open('agent-trial/plan.json'));print('apps='+json.dumps(p['apps']));print('fake='+str(p['fake']))" >> "$GITHUB_OUTPUT"
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy: { fail-fast: false, max-parallel: 4, matrix: { app: '${{ fromJSON(needs.plan.outputs.apps) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the app
+        env: { GH_TOKEN: '${{ github.token }}', PASS: '${{ secrets.TRIAL_PASS }}' }
+        run: |
+          gh release download agent-trial -p '${{ matrix.app.name }}.enc' -O app.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PASS -in app.enc -out app.in
+          keytool -genkeypair -keystore d.jks -storepass android -keypass android -alias d -dname CN=d -keyalg RSA -validity 30 2>/dev/null
+          if unzip -l app.in | grep -q BundleConfig.pb; then
+            curl -sSfL --retry 3 -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+            java -jar bundletool.jar build-apks --bundle=app.in --output=a.apks --mode=universal --ks=d.jks --ks-pass=pass:android --ks-key-alias=d --key-pass=pass:android
+            unzip -p a.apks universal.apk > app.apk
+          else
+            B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            "$B/zipalign" -P 16 -f 4 app.in app.apk && "$B/apksigner" sign --ks d.jks --ks-pass pass:android app.apk
+          fi
+          ls -l app.apk
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the agent (pinned)
+        run: |
+          git init -q artemis && cd artemis && git fetch -q --depth 1 https://github.com/google/artemis 351ca8422f7b5b54e80a9c1ce03a222e02415b6b && git checkout -q FETCH_HEAD
+          uv sync -q --frozen --no-dev --python 3.12
+          rm config/artemis.jsonc && cp ../agent-trial/config.json config/artemis.json && ls .venv/bin/artemis
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env: { TRIAL_TOKEN: '${{ secrets.TRIAL_TOKEN }}', PKG: '${{ matrix.app.pkg }}', PROFILE: flash, ARTEMIS_FAKE_LLM: '${{ needs.plan.outputs.fake }}' }
+        with: { api-level: 36, target: google_apis, arch: x86_64, profile: pixel_7, cores: 4, ram-size: 4096M, disable-animations: true, script: bash agent-trial/run.sh }
+      - if: always()
+        env: { PASS: '${{ secrets.TRIAL_PASS }}' }
+        run: test -d out && tar cz out | openssl enc -aes-256-cbc -pbkdf2 -pass env:PASS -out result.enc && ls -l result.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'result-${{ matrix.app.name }}', path: result.enc, retention-days: 7 }

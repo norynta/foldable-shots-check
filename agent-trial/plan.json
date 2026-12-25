@@ -1,0 +1,8 @@
+{
+  "fake": 1,
+  "apps": [
+    { "name": "app-a", "pkg": "com.norynta.streakwren" },
+    { "name": "app-b", "pkg": "com.norynta.clipwren" },
+    { "name": "app-c", "pkg": "com.norynta.courtfinch" }
+  ]
+}
