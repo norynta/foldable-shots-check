@@ -12,7 +12,7 @@
   "nodes": {},
   "agent": {
     "flash": {
-      "max_turns": 60,
+      "max_turns": 35,
       "explorer_mode": "flash",
       "step_summarizer": {
         "enabled": false

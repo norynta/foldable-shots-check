@@ -1,10 +1,22 @@
 {
   "fake": 0,
-  "run": 7,
+  "run": 8,
   "apps": [
     {
       "name": "app-d",
       "pkg": "com.norynta.streakwren"
+    },
+    {
+      "name": "app-a",
+      "pkg": "com.norynta.streakwren"
+    },
+    {
+      "name": "app-b",
+      "pkg": "com.norynta.clipwren"
+    },
+    {
+      "name": "app-c",
+      "pkg": "com.norynta.courtfinch"
     }
   ]
 }
