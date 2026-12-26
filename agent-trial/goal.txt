@@ -7,7 +7,7 @@ Do all of this:
 4. Delete or undo something and check that it is really gone.
 5. Close the app fully, open it again, and check that your work is still there.
 
-How to work: first look through every screen and write a list of every button, setting and number. Then go through that list one by one. Before each tap, write what you expect to see. After it, compare the new screen with that, including which option is highlighted and what every number says. If nothing changed, or a message does not match what is on screen, that is a bug. After you delete something, look for it in the list again. Leave wrong input for last, because it can block the app. Do not stop early: keep going until every item on your list is tested.
+How to work: first look through every screen and write a list of every button, setting, text box and number. Swipe up to the bottom of every screen and every form before you finish its list: many controls, such as delete, are below the visible part. Never say a control is missing until you have scrolled to the end. Then go through that list one by one. Before each tap, write what you expect to see. After it, compare the new screen with that, including which option is highlighted and what every number says. If nothing changed, or a message does not match what is on screen, that is a bug. After you delete something, look for it in the list again. Leave wrong input for last, because it can block the app, but do it for every text box, number boxes included. Do not stop early: you have 60 turns. If anything is still on your NOT TESTED list and you have turns left, test it now instead of finishing.
 
 Stay inside this app. Do not buy anything, sign in, or send anything to anyone.
 
