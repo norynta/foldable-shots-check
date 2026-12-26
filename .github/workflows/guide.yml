@@ -1,8 +1,6 @@
 # Checks the commands of https://norynta.com/guides/google-play-foldable-screenshots/ on a real emulator.
 name: guide check
 on:
-  push:
-    branches: [guide-check]
   workflow_dispatch:
 permissions:
   contents: read
