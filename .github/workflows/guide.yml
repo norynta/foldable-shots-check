@@ -7,27 +7,19 @@ on:
 permissions:
   contents: read
 jobs:
-  profiles:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          (yes 2> /dev/null || true) | sdkmanager --licenses > /dev/null || true
-          sdkmanager --version; sdkmanager --install "cmdline-tools;latest" > /dev/null
-          ls "$ANDROID_HOME/cmdline-tools"
-          for t in "$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager; do echo "== $t"; $t list device | grep -A2 '^id:' | grep -iE -A2 'fold|flip'; done
   run:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: resize, match: '^pixel_6$' }
-          - { label: square, match: 'Foldable.*1:1|foldable.*1.1' }
-          - { label: wide, match: 'Foldable.*4:3|foldable.*4.3' }
-          - { label: pixelfold, match: '^pixel_9_pro_fold$|^pixel_fold$' }
+          - { label: locked34, match: '^pixel_6$' }
+          - { label: locked36, match: '^pixel_6$' }
+          - { label: open36, match: '^pixel_6$' }
+          - { label: state, match: '^pixel_6$' }
+          - { label: square, match: '^foldable_1_1$' }
+          - { label: wide, match: '^foldable_4_3$' }
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Build the demo apps
@@ -43,7 +35,7 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           (yes 2> /dev/null || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmdline-tools;latest" emulator platform-tools "system-images;android-36;google_apis;x86_64" > /dev/null
-          AM=$(ls -d "$ANDROID_HOME"/cmdline-tools/latest*/bin/avdmanager | sort -V | tail -1)
+          AM=$(for t in "$ANDROID_HOME"/cmdline-tools/latest*/bin/avdmanager; do echo "$($t list device | grep -c '^id:') $t"; done | sort -n | tail -1 | cut -d' ' -f2)
           D=$($AM list device | sed -nE 's/^id: [0-9]+ or "(.*)"$/\1/p' | grep -m1 -iE '${{ matrix.match }}' || true)
           [ -n "$D" ] || { $AM list device | sed -nE 's/^id: [0-9]+ or "(.*)"$/\1/p'; echo "::error::no such profile"; exit 1; }
           echo "profile: $D"
