@@ -117,8 +117,12 @@ class Phone:
         x1, y1, x2, y2 = node['box']
         sh(f'input tap {x2 - 30} {(y1 + y2) // 2}')
         time.sleep(0.3)
-        if node['value']:
+        for _ in range(3):  # a long text takes a moment to clear; typing too early loses letters
+            now = [n for n in self.settle() if n['kind'] == 'field' and n['label'] == node['label'] and n['box'][:2] == node['box'][:2]]
+            if not now or not now[0]['value']:
+                break
             sh('input keycombination 113 29 && input keyevent 67')
+            time.sleep(0.4)
         for i, line in enumerate(text.split('\n')):
             if i:
                 sh('input keyevent 66')

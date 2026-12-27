@@ -1,2 +1,1 @@
-[{"name": "tune", "file": "tune-c", "pkg": "com.norynta.courtfinch", "mode": "test", "turns": "60"}]
-
+[{"name": "tune", "file": "tune-c", "pkg": "com.norynta.courtfinch", "mode": "test", "rounds": "explore inputs changes"}]

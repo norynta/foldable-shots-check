@@ -8,7 +8,7 @@ import json, os, re, sys, time, traceback, urllib.request
 from phone import Phone, sh
 
 RPC = 'https://fn.norynta.com/rest/v1/rpc/artemis_trial_claude'
-TURNS, MINUTES = int(os.environ.get('TURNS') or 70), 50
+ONLY, MINUTES = (os.environ.get('ROUNDS') or '').split(), 55
 spent = {'calls': 0, 'in': 0, 'cached': 0, 'written': 0, 'out': 0}
 
 
@@ -92,14 +92,14 @@ def obj(**p):
 STR = {'type': 'string'}
 TURN = obj(judged=STR, bugs={'type': 'array', 'items': obj(title=STR, steps=ACTIONS, expected=STR, actual=STR)},
            questions={'type': 'array', 'items': STR}, checks_to_add={'type': 'array', 'items': STR}, checks_done={'type': 'array', 'items': {'type': 'integer'}},
-           plan=STR, actions=ACTIONS, finished={'type': 'boolean'})
+           app_notes=STR, plan=STR, actions=ACTIONS, finished={'type': 'boolean'})
 VERDICT = obj(expected=STR, observed_quote=STR, reason=STR, real_bug={'type': 'boolean'}, title=STR)
 
 RULES = """You test an Android app for functional bugs. You are careful, skeptical and thorough. You see the app as text: plain lines are text on the screen, lines like "[button] Save" are controls.
 
 Each turn you get what your last actions changed ("-" lines left the screen, "+" lines appeared), the controls nobody has used yet, and your open checks. You answer with judged, bugs, questions, checks, plan (one sentence) and the next actions. Be brief: no repetition.
 
-ACTIONS (up to 8 a turn, run in order; they stop early if a control is missing)
+ACTIONS (up to 12 a turn, run in order; they stop early if a control is missing). Use long runs of actions when you know the way: fill a form, save it and reopen it in one turn.
 - tap: on = the control's exact label, without the [kind]. For the second control with the same label add " #2".
 - type: on = the field's label, text = the new content. It replaces the old content. Use \\n for a new line.
 - back: the phone's back button. restart: force the app closed and open it again; saved data must survive. clean: delete all app data and start fresh. next_day: move the phone's clock one day ahead and restart the app. scroll: only if a page is longer than the screen.
@@ -111,7 +111,7 @@ HOW TO FIND BUGS
 3. Use enough data. One item hides ordering, counting, averaging and grouping bugs: use 3 to 5 items with different, unequal values, including ties and values out of order.
 4. Try every option of every choice, and check that the option really changes the result and is still set after a restart.
 5. Try each input with: empty, only spaces, 0, negative, decimal, very large, the exact limit, one past the limit, a repeated name, a repeated name with other capital letters, special characters.
-6. For everything that can be made: change it, undo or clear it, delete it, cancel deleting it. Check that the right item changed and nothing else did, and that totals follow.
+6. Open every saved thing again after saving it: controls to change, clear or undo often appear only then. For everything that can be made: change it, undo or clear it, delete it, cancel deleting it. Check that the right item changed and nothing else did, and that totals follow.
 7. After each kind of change, restart and check that all of it is still there and the same. Restart on each kind of data, not once for the whole app.
 8. Check the same fact in all places it appears: list, detail page, summary, exported or shared text.
 
@@ -121,7 +121,17 @@ Report each bug once, as soon as you are sure. steps = the shortest full list of
 A doubt is not a bug, but never drop it: add a check that settles it. If the app never says what the rule is and its result is unusual, put it in questions: one sentence for the app's owner with the exact values you saw.
 
 CHECKS: checks_to_add are short texts. checks_done are numbers of open checks you have now really carried out and judged.
-finished: true only when every screen was visited, every control used and no check is open."""
+app_notes: what the next tester must know: every screen and how to reach it, and every rule, limit and promise the app states. Leave it empty when nothing changed; otherwise write the full new notes in under 150 words.
+finished: true only when the job of this round is done and its checks are carried out."""
+
+# Each round is a fresh talk with one job, so nothing is forgotten halfway. Code adds a check for every field and choice it has seen.
+ROUNDS = [
+    ('explore', 12, 'Visit every screen, make 3 different items, open every saved item again, and write app_notes. Do not test odd input yet.'),
+    ('inputs', 22, 'Test every field with odd input. One form can test several values in a row without leaving it. Judge each result: accepted, refused, or silently changed.'),
+    ('options', 14, 'Test every choice and switch: does it take the tap, does it change the result, is it still set after leaving and after a restart?'),
+    ('changes', 18, 'Change, clear, undo and delete saved things, always with at least 3 items present, and check that only the right one changed.'),
+    ('numbers', 18, 'Check every number, total, order, average, streak, date and winner the app works out, with 4 or more items and unequal values, including ties. Work each out by hand first. Use next_day if anything depends on dates.'),
+    ('leftovers', 14, 'Use every control not used yet, and settle the open checks. Restart after each kind of change and compare everything.')]
 
 JUDGE = """You decide whether a reported app bug is real. You get the claim, and the recorded result of replaying its steps from a clean start. Trust only the recording.
 Work out the correct result yourself from the app's own text and the values that were entered. Then compare it with the recording.
@@ -133,7 +143,7 @@ class Tester:
     def __init__(self, phone, out):
         self.p, self.out, self.log, self.typed = phone, out, [], set()
         self.seen, self.used, self.checks, self.bugs, self.questions = {}, {}, [], [], []
-        self.days = 0
+        self.days, self.notes, self.values = 0, '', {}
 
     def norm(self, label):
         """Labels that hold typed names or numbers count as one control."""
@@ -180,6 +190,8 @@ class Tester:
                 words = {w.strip() for w in re.split(r'[\n,]', a['text']) + [a['text']]}
                 self.typed |= {w for w in words if len(w) < 80 and re.search(r'[^\W\d]', w)}
             if record:
+                if do == 'type':
+                    self.values.setdefault(self.norm(n['label']), []).append(a['text'][:80])
                 self.used[(n['kind'], n['label'])] = self.used.get((n['kind'], n['label']), 0) + 1
         elif do == 'back':
             p.back()
@@ -197,7 +209,7 @@ class Tester:
         after, extra = p.settle(), ''
         where = p.front()
         if where and where != p.pkg:
-            extra = f'(This opened another app or a system sheet: {where}. It was closed again.)\n'
+            extra = '(This left the app. It was opened again.)\n' if 'launcher' in where else f'(This opened another app or a system sheet: {where}. It was closed again.)\n'
             for _ in range(3):
                 p.back(); time.sleep(0.8)
                 if p.front() == p.pkg:
@@ -220,7 +232,7 @@ class Tester:
             raise RuntimeError('clock did not move')
         self.days += days
 
-    def do(self, actions, record=True, limit=8):
+    def do(self, actions, record=True, limit=12):
         lines, whole = [], True
         for a in actions[:limit]:
             say = a['do'] + (f' "{a["on"]}"' if a['on'] else '') + (f' {json.dumps(a["text"], ensure_ascii=False)}' if a['do'] == 'type' else '')
@@ -249,14 +261,37 @@ class Tester:
             proof.update(judge=v, real_bug=v['real_bug'] and bool(quote) and quote in text)
         return proof
 
+    def auto(self, name):
+        """Checks written by code, so no field or choice can be forgotten."""
+        kinds = {(k, self.norm(l)): l for (k, _), l in self.seen.items()}
+        if name == 'inputs':
+            return [f'Field "{l}": try empty, only spaces, 0, a negative, a decimal, a very large number or a very long text, the stated limit and one past it, special characters' + (', and a repeated entry, also with other capital letters' if not re.fullmatch('[…#]+', self.norm(l)) else '') for (k, _), l in kinds.items() if k == 'field']
+        if name == 'options':
+            return [f'{k} "{l}": tap it, see that it is chosen, see that the result follows it, see that it is kept' for (k, _), l in kinds.items() if k in ('choice', 'checkbox', 'switch')]
+        if name == 'changes':
+            return ['Open a saved item again and change it: the new values show everywhere', 'Open a saved item again and clear or undo its value: it is really empty again, totals follow', 'With 3 items: delete the middle one; the other two are untouched', 'Start to delete, then cancel: nothing is lost']
+        return []
+
+    def tried(self, check):
+        m = re.match(r'Field "(.*?)": try', check, re.S)
+        return ' (really tried so far: ' + json.dumps([v[:25] for v in self.values.get(self.norm(m[1]), [])][-14:], ensure_ascii=False) + ')' if m else ''
+
     def run(self):
-        _, first = self.do([{'do': 'clean', 'on': '', 'text': ''}])
-        msgs, content, fails = [], first, 0
         start = time.time()
-        for turn in range(TURNS):
-            open_checks = [f'{i}. {c["text"]}' for i, c in enumerate(self.checks) if not c['done']]
+        for name, turns, job in ROUNDS:
+            if not ONLY or name in ONLY:
+                self.round(name, turns, job, start)
+
+    def round(self, name, turns, job, start):
+        self.checks += [{'text': c, 'done': 0, 'round': name} for c in self.auto(name)]
+        _, first = self.do([{'do': 'clean', 'on': '', 'text': ''}])
+        ok = [b['title'] for b in self.bugs if b['real_bug']]
+        content = f'THIS ROUND: {job}\n\nNOTES FROM EARLIER ROUNDS: {self.notes or "none"}\nBUGS ALREADY CONFIRMED, do not report again: {"; ".join(ok) or "none"}\nQUESTIONS ALREADY ASKED: {"; ".join(self.questions) or "none"}\n\n{first}'
+        msgs = []
+        for turn in range(turns):
+            mine = [(i, c) for i, c in enumerate(self.checks) if not c['done'] and (c['round'] == name or name == 'leftovers')]
             left = self.untouched()
-            state = f'\n\nNOT USED YET ({len(left)}): ' + ('; '.join(left[:40]) or 'none') + f'\nOPEN CHECKS ({len(open_checks)}):\n' + '\n'.join(open_checks[:40]) + f'\nTurn {turn + 1} of {TURNS}.'
+            state = f'\n\nNOT USED YET ({len(left)}): ' + ('; '.join(left[:40]) or 'none') + f'\nOPEN CHECKS ({len(mine)}):\n' + '\n'.join(f'{i}. {c["text"]}{self.tried(c["text"])}' for i, c in mine[:40]) + f'\nTurn {turn + 1} of {turns} in this round.'
             # Keep the talk append-only so it stays cached. Only the newest message carries the cache mark.
             for m in msgs:
                 if m['role'] == 'user':
@@ -264,13 +299,14 @@ class Tester:
             msgs.append({'role': 'user', 'content': [{'type': 'text', 'text': content + state, 'cache_control': {'type': 'ephemeral'}}]})
             got, raw = ask(RULES, msgs, TURN)
             msgs.append({'role': 'assistant', 'content': raw})
-            self.log.append({'turn': turn + 1, **{k: got[k] for k in ('judged', 'plan', 'checks_to_add', 'checks_done', 'finished')}})
+            self.log.append({'round': name, 'turn': turn + 1, **{k: got[k] for k in ('judged', 'plan', 'checks_to_add', 'checks_done', 'finished')}})
             for i in got['checks_done']:
                 if 0 <= i < len(self.checks):
-                    self.checks[i]['done'] = turn + 1
-            self.checks += [{'text': c, 'done': 0} for c in got['checks_to_add']]
+                    self.checks[i]['done'] = f'{name} {turn + 1}'
+            self.checks += [{'text': c, 'done': 0, 'round': name} for c in got['checks_to_add']]
             self.questions += got['questions']
-            parts = []
+            self.notes = got['app_notes'].strip() or self.notes
+            parts, open_now = [], [c for c in self.checks if not c['done'] and (c['round'] == name or name == 'leftovers')]
             for b in got['bugs']:
                 proof = self.prove(b); self.bugs.append(proof); self.log.append({'bug': proof})
                 why = proof.get('judge', {}).get('reason') or 'a step could not be done:\n' + proof['recording'][-1200:]
@@ -278,27 +314,28 @@ class Tester:
             if got['bugs']:
                 self.do([{'do': 'clean', 'on': '', 'text': ''}])
                 parts.append('The app was cleaned after the replay and your actions were not run. FRESH APP:\n' + '\n'.join(show(self.p.settle())))
-            elif got['finished'] and not left and not [c for c in self.checks if not c['done']]:
+            elif got['finished'] and not open_now and not (left and name == 'leftovers'):
                 break
             else:
                 if got['finished']:
-                    parts.append('Not finished: see the unused controls and open checks.')
-                parts.append(self.do(got['actions'])[1] if got['actions'] else 'No actions given.')
+                    parts.append('Not finished: there are open checks' + (' or unused controls.' if name == 'leftovers' else '.'))
+                if got['actions']:
+                    parts.append(self.do(got['actions'])[1])
+                    now = show(self.p.settle())
+                    if len(got['actions']) > 1 and len(now) <= 60:
+                        parts.append('WHOLE SCREEN NOW:\n' + '\n'.join(now))
+                else:
+                    parts.append('No actions given.')
             content = '\n\n'.join(parts)
             self.save()
-            print(f'turn {turn + 1}: {len(self.seen)} controls seen, {len(self.untouched())} unused, {len(self.bugs)} claims, {sum(b["real_bug"] for b in self.bugs)} confirmed', flush=True)
-            if sum(len(json.dumps(m)) for m in msgs) > 250000:
-                # Start a fresh talk before it outgrows the relay's limit. Facts live in code, so nothing is lost but chat.
-                done = [c['text'] for c in self.checks if c['done']]
-                content = 'You already tested for a while. CHECKS DONE: ' + '; '.join(done) + '\nBUGS CONFIRMED: ' + '; '.join(b['title'] for b in self.bugs if b['real_bug']) + '\n\nCURRENT SCREEN:\n' + '\n'.join(show(self.p.settle()))
-                msgs = []
-            if time.time() - start > MINUTES * 60:
+            print(f'{name} {turn + 1}: {len(self.seen)} controls seen, {len(self.untouched())} unused, {len(self.bugs)} claims, {sum(b["real_bug"] for b in self.bugs)} confirmed', flush=True)
+            if time.time() - start > MINUTES * 60 or sum(len(json.dumps(m)) for m in msgs) > 250000:
                 break
 
     def save(self):
         report = {'bugs': [{k: b[k] for k in ('title', 'steps', 'expected', 'actual', 'judge')} for b in self.bugs if b['real_bug']],
                   'not_confirmed': [b['title'] for b in self.bugs if not b['real_bug']],
-                  'questions': self.questions, 'controls_used': sorted(f'{k}: {l} ({n})' for (k, l), n in self.used.items()), 'controls_not_used': self.untouched(),
+                  'questions': self.questions, 'values_tried': self.values, 'app_notes': self.notes, 'controls_used': sorted(f'{k}: {l} ({n})' for (k, l), n in self.used.items()), 'controls_not_used': self.untouched(),
                   'checks': self.checks, 'spent': spent, 'usd': round((spent['in'] * .1 + spent['written'] * .125 + spent['cached'] * .01 + spent['out'] * .5) / 1e6, 4)}
         json.dump(report, open(f'{self.out}/report.json', 'w'), indent=1, ensure_ascii=False)
         json.dump(self.log, open(f'{self.out}/log.json', 'w'), indent=1, ensure_ascii=False)
