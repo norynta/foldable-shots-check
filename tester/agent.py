@@ -93,7 +93,7 @@ STR = {'type': 'string'}
 TURN = obj(judged=STR, bugs={'type': 'array', 'items': obj(title=STR, steps=ACTIONS, expected=STR, actual=STR)},
            questions={'type': 'array', 'items': STR}, checks_to_add={'type': 'array', 'items': STR}, checks_done={'type': 'array', 'items': {'type': 'integer'}},
            app_notes=STR, plan=STR, actions=ACTIONS, finished={'type': 'boolean'})
-VERDICT = obj(expected=STR, observed_quote=STR, reason=STR, real_bug={'type': 'boolean'}, title=STR)
+VERDICT = obj(expected=STR, observed_quote=STR, reason=STR, real_bug={'type': 'boolean'}, severity={'type': 'string', 'enum': ['serious', 'minor']})
 
 RULES = """You test an Android app for functional bugs. You are careful, skeptical and thorough. You see the app as text: plain lines are text on the screen, lines like "[button] Save" are controls.
 
@@ -116,7 +116,7 @@ HOW TO FIND BUGS
 8. Check the same fact in all places it appears: list, detail page, summary, exported or shared text.
 
 WHAT IS A BUG
-The app contradicts its own text, computes a wrong result, loses or changes data, ignores a choice, accepts what it says it refuses, refuses what it says it accepts, or crashes. Missing features, wording taste and design choices you would have made differently are not bugs. Something you did not see is not a bug: check first.
+The app contradicts its own text, computes a wrong result, loses or changes data, ignores a choice, accepts what it says it refuses, refuses what it says it accepts, accepts input that makes its own result meaningless or impossible to tell apart (something matched against itself, two entries nobody can tell apart in a table), or crashes. A field that stops taking letters at a limit is normal. The phone may put a capital at the start of a line; that is not the app. Missing features, wording taste and design choices you would have made differently are not bugs. Something you did not see is not a bug: check first.
 Report each bug once, as soon as you are sure. steps = the shortest full list of actions from a freshly cleaned app that shows it; code will replay exactly those steps and a second tester will judge what appears, so make the wrong result visible at the end. expected = what must appear and why. actual = the exact text on the screen.
 A doubt is not a bug, but never drop it: add a check that settles it. If the app never says what the rule is and its result is unusual, put it in questions: one sentence for the app's owner with the exact values you saw.
 
@@ -126,7 +126,7 @@ finished: true only when the job of this round is done and its checks are carrie
 
 # Each round is a fresh talk with one job, so nothing is forgotten halfway. Code adds a check for every field and choice it has seen.
 ROUNDS = [
-    ('explore', 12, 'Visit every screen, make 3 different items, open every saved item again, and write app_notes. Do not test odd input yet.'),
+    ('explore', 12, 'Visit every screen, make 3 different items, enter and save a value inside at least one of them, open that saved value again, and write app_notes. Restart once at the end, not after each step. Do not test odd input yet.'),
     ('inputs', 22, 'Test every field with odd input. One form can test several values in a row without leaving it. Judge each result: accepted, refused, or silently changed.'),
     ('options', 14, 'Test every choice and switch: does it take the tap, does it change the result, is it still set after leaving and after a restart?'),
     ('changes', 18, 'Change, clear, undo and delete saved things, always with at least 3 items present, and check that only the right one changed.'),
@@ -135,7 +135,8 @@ ROUNDS = [
 
 JUDGE = """You decide whether a reported app bug is real. You get the claim, and the recorded result of replaying its steps from a clean start. Trust only the recording.
 Work out the correct result yourself from the app's own text and the values that were entered. Then compare it with the recording.
-real_bug is true only if the recording clearly shows the app contradicting its own text, computing something wrong, losing or changing data, ignoring a choice, or accepting what it should refuse. It is false if the steps did not run fully, if the app did what a reasonable person would expect, if it is a missing feature or a matter of taste, or if the recording does not show the problem.
+real_bug is true only if the recording clearly shows the app contradicting its own text, computing something wrong, losing or changing data, ignoring a choice, or accepting what it should refuse or what makes its own result meaningless. It is false if the steps did not run fully, if the app did what a reasonable person would expect, if it is a missing feature or a matter of taste, or if the recording does not show the problem.
+severity: serious = a user gets a wrong result, loses data, cannot use a function, or cannot trust what is shown. minor = real but harmless, such as a very long name being cut.
 observed_quote: copy exactly one line from the recording that shows the wrong result."""
 
 
