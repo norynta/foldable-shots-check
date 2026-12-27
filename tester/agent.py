@@ -177,7 +177,8 @@ class Tester:
                 p.tap(n)
             else:
                 p.type(n, a['text'])
-                self.typed |= {w for w in re.split(r'[\n,]', a['text']) + [a['text']] if (w := w.strip()) and len(w) < 80 and re.search(r'[^\W\d]', w)}
+                words = {w.strip() for w in re.split(r'[\n,]', a['text']) + [a['text']]}
+                self.typed |= {w for w in words if len(w) < 80 and re.search(r'[^\W\d]', w)}
             if record:
                 self.used[(n['kind'], n['label'])] = self.used.get((n['kind'], n['label']), 0) + 1
         elif do == 'back':
