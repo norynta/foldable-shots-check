@@ -1,0 +1,43 @@
+# Runs plain-code checks or the app tester on an Android emulator.
+# App files and results are encrypted, because this repository is public.
+name: app tester
+on:
+  push: { branches: [claude/app-tester], paths: ['tester/plan.json'] }
+permissions: { contents: read }
+concurrency: { group: app-tester }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { apps: '${{ steps.p.outputs.apps }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "apps=$(python3 -c "import json;print(json.dumps(json.load(open('tester/plan.json'))))")" >> "$GITHUB_OUTPUT"
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { app: '${{ fromJSON(needs.plan.outputs.apps) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the app
+        env: { GH_TOKEN: '${{ github.token }}', PASS: '${{ secrets.TRIAL_PASS }}' }
+        run: |
+          gh release download app-tester -p '${{ matrix.app.file }}.enc' -O app.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PASS -in app.enc -out app.in
+          keytool -genkeypair -keystore d.jks -storepass android -keypass android -alias d -dname CN=d -keyalg RSA -validity 30 2>/dev/null
+          B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$B/zipalign" -P 16 -f 4 app.in app.apk && "$B/apksigner" sign --ks d.jks --ks-pass pass:android app.apk
+          pip install -q uiautomator2==3.7.0 || pip install -q uiautomator2
+          pip list 2>/dev/null | grep -i uiautomator2
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env: { TRIAL_TOKEN: '${{ secrets.TRIAL_TOKEN }}', NAME: '${{ matrix.app.name }}', PKG: '${{ matrix.app.pkg }}', MODE: '${{ matrix.app.mode }}' }
+        with: { api-level: 36, target: google_apis, arch: x86_64, profile: pixel_7, cores: 4, ram-size: 4096M, disable-animations: true, script: bash tester/run.sh }
+      - if: always()
+        env: { PASS: '${{ secrets.TRIAL_PASS }}' }
+        run: test -d out && tar cz out | openssl enc -aes-256-cbc -pbkdf2 -pass env:PASS -out result.enc && ls -l result.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'result-${{ matrix.app.file }}', path: result.enc, retention-days: 7 }
