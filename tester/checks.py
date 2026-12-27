@@ -65,7 +65,7 @@ def courtfinch():
     ok('winner kept after restart', sees('Winner: Ann'))
 
 
-sh('logcat -c')
+sh('logcat -b all -c')
 try:
     p.reset(); globals()[name]()
 except Exception:
